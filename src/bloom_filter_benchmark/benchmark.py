@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible Bloom filter allocation benchmark (Python 3 standard library)."""
 from __future__ import annotations
-import argparse, hashlib, math, random, statistics, time
+import argparse, hashlib, math, random, time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -205,11 +205,16 @@ def run(c: Config):
                 rebuilds += 1
                 observed = [0] * c.partitions
         latencies.sort()
+        query_total_us = math.fsum(latencies)
+        total_us = query_total_us + rebuild_seconds * 1_000_000
         filt_bytes = one.memory_bytes if one else sum(x.memory_bytes for x in filters)
         results.append(dict(version=version, dataset_size=c.n, queries=c.queries, partitions=c.partitions,
-            bits_per_key=c.bits_per_key, distribution=c.distribution, shift=c.shift, negative_ratio=c.negative_ratio,
+            bits_per_key=c.bits_per_key, distribution=c.distribution, zipf_alpha=c.zipf_alpha,
+            hotspot_fraction=c.hotspot_fraction, negative_ratio=c.negative_ratio, shift=c.shift,
+            shift_interval=c.shift_interval, adaptation_interval=c.adaptation_interval, window=c.window,
             fpr=fp/negatives if negatives else 0, false_positives=fp, false_negatives=fn,
-            filter_memory_bytes=filt_bytes, avg_query_us=statistics.mean(latencies),
+            filter_memory_bytes=filt_bytes, avg_query_us=query_total_us / len(latencies),
+            total_ms=total_us / 1000, avg_total_us=total_us / len(latencies),
             p95_query_us=latencies[int(.95*(len(latencies)-1))], p99_query_us=latencies[int(.99*(len(latencies)-1))],
             rebuilds=rebuilds, rebuild_ms=rebuild_seconds*1000, seed=c.seed))
     return results, series
@@ -220,31 +225,45 @@ def write_text_report(path: Path, results: list[dict], series: list[dict]) -> No
     lines = [
         "BLOOM FILTER BENCHMARK RESULTS",
         "=" * 32,
-        "",
-        "SUMMARY",
-        "-------",
     ]
+    if results:
+        settings = results[0]
+        lines.extend([
+            "",
+            "COMMON SETTINGS",
+            "---------------",
+            f"Dataset size:          {settings['dataset_size']}",
+            f"Queries:               {settings['queries']}",
+            f"Partitions:            {settings['partitions']}",
+            f"Bits per key:          {settings['bits_per_key']}",
+            f"Distribution:          {settings['distribution']}",
+            f"Zipf alpha:            {settings['zipf_alpha']}",
+            f"Hotspot fraction:      {settings['hotspot_fraction']}",
+            f"Negative query ratio:  {settings['negative_ratio']}",
+            f"Shift:                 {settings['shift']}",
+            f"Shift interval:        {settings['shift_interval']} queries",
+            f"Adaptation interval:   {settings['adaptation_interval']} queries",
+            f"Window:                {settings['window']} queries",
+            f"Random seed:           {settings['seed']}",
+            f"Output:                {path}",
+            f"Filter memory:         {settings['filter_memory_bytes']} bytes",
+        ])
+
+    lines.extend(["", "SUMMARY", "-------"])
     for row in results:
         lines.extend([
             "",
             f"[{row['version']}]",
-            f"Dataset size:          {row['dataset_size']}",
-            f"Queries:               {row['queries']}",
-            f"Partitions:            {row['partitions']}",
-            f"Bits per key:           {row['bits_per_key']}",
-            f"Distribution:          {row['distribution']}",
-            f"Shift:                 {row['shift']}",
-            f"Negative query ratio:  {row['negative_ratio']:.4f}",
             f"False positive rate:   {row['fpr']:.8f}",
             f"False positives:       {row['false_positives']}",
             f"False negatives:       {row['false_negatives']}",
-            f"Filter memory:         {row['filter_memory_bytes']} bytes",
             f"Average query time:    {row['avg_query_us']:.4f} us",
             f"P95 query time:        {row['p95_query_us']:.4f} us",
             f"P99 query time:        {row['p99_query_us']:.4f} us",
             f"Rebuilds:              {row['rebuilds']}",
             f"Total rebuild time:    {row['rebuild_ms']:.4f} ms",
-            f"Random seed:           {row['seed']}",
+            f"Total time incl. rebuilds: {row['total_ms']:.4f} ms",
+            f"Avg/query incl. rebuilds:  {row['avg_total_us']:.4f} us",
         ])
 
     lines.extend(["", "TIME SERIES", "-----------"])
@@ -273,7 +292,7 @@ def main():
     p.add_argument('--partitions',type=int,default=16);p.add_argument('--bits-per-key',type=int,default=10)
     p.add_argument('--distribution',choices=['uniform','zipf','hotspot'],default='zipf');p.add_argument('--zipf-alpha',type=float,default=1.0)
     p.add_argument('--hotspot-fraction',type=float,default=.125);p.add_argument('--negative-ratio',type=float,default=.9)
-    p.add_argument('--shift-type',choices=['none','abrupt','gradual','periodic'],default='abrupt')
+    p.add_argument('--shift-type',choices=['none','abrupt','gradual'],default='abrupt')
     p.add_argument('--shift-interval',type=int,default=100000);p.add_argument('--adaptation-interval',type=int,default=10000)
     p.add_argument('--window',type=int,default=10000);p.add_argument('--seed',type=int,default=42);p.add_argument('--output',type=Path,default=Path('results/run.txt'))
     a=p.parse_args()

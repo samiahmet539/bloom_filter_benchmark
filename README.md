@@ -36,7 +36,7 @@ The table shows the defaults used when you omit an option. The example above set
 | `--zipf-alpha` | `1.0` | Controls the concentration of `zipf` traffic. Larger values favor the highest-ranked partitions more strongly. |
 | `--hotspot-fraction` | `0.125` | Fraction of partitions given higher query probability with `hotspot`. Use a value from `0` to `1`. The benchmark selects at least one hotspot partition. |
 | `--negative-ratio` | `0.9` | Target fraction of queries for keys absent from the dataset. Choose a value from `0` (all queries for present keys when every partition has keys) to `1` (all queries for absent keys). |
-| `--shift-type` | `abrupt` | How traffic moves between partitions. `none` keeps the starting distribution, `abrupt` and `periodic` apply the same stepwise rotation, and `gradual` blends the starting distribution with the rotated one within each interval after the first. |
+| `--shift-type` | `abrupt` | How traffic moves between partitions. `none` keeps the starting distribution, `abrupt` applies a stepwise rotation, and `gradual` blends the starting distribution with the rotated one within each interval after the first. |
 | `--shift-interval` | `100000` | Number of queries per traffic shift interval. With `uniform`, rotating the distribution leaves all partition probabilities equal. |
 | `--adaptation-interval` | `10000` | Number of queries between V2 memory reallocations and filter rebuilds. |
 | `--window` | `10000` | Number of queries per reporting window for the false-positive rate. The report also includes the last window if it is shorter. |
@@ -47,4 +47,4 @@ The table shows the defaults used when you omit an option. The example above set
 
 V0, V1, and V2 receive the same query sequence. The false-positive rate is the fraction of queries for absent keys that the filter reports as possibly present.
 
-Filter memory is the combined size of the packed bit arrays. The report lists query latency and V2 rebuild time separately.
+Filter memory is the combined size of the packed bit arrays. The report lists query latency and rebuild time separately. Total time including rebuilds adds the measured query and rebuild times. The corresponding per-query average divides that total by the number of queries.
