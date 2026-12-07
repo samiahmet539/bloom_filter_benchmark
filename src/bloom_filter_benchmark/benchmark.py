@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible Bloom filter allocation benchmark (Python 3 standard library)."""
 from __future__ import annotations
-import argparse, csv, hashlib, math, random, statistics, time
+import argparse, hashlib, math, random, statistics, time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,7 +28,6 @@ class BloomFilter:
 
     @staticmethod
     def _hashes(key: str) -> tuple[int, int]:
-        # Stable across runs/platforms; the benchmark does not rely on Python's salted hash().
         raw = hashlib.blake2b(key.encode("utf-8"), digest_size=16).digest()
         a = int.from_bytes(raw[:8], "little")
         b = int.from_bytes(raw[8:], "little") | 1
@@ -153,7 +152,6 @@ def run(c: Config):
     rng = random.Random(c.seed)
     keys = [[f"p{p}:key:{i}" for i in range(p, c.n, c.partitions)] for p in range(c.partitions)]
     counts = [len(x) for x in keys]
-    # Pre-generate once so every implementation sees exactly the same ordered trace.
     trace = []
     for q in range(c.queries):
         p = rng.choices(range(c.partitions), weights=distribution_weights(c, q), k=1)[0]
@@ -189,7 +187,7 @@ def run(c: Config):
                 negatives += 1
                 if answer: fp += 1; wfp += 1
                 wneg += 1
-            observed[p] += 1  # Controller sees request volume, not membership label.
+            observed[p] += 1
             if index % c.window == 0 or index == len(trace):
                 series.append(dict(version=version, request_index=index, window_fpr=wfp/wneg if wneg else 0, false_positives=wfp, negative_queries=wneg))
                 wfp = wneg = 0
@@ -282,12 +280,7 @@ def main():
     if min(a.dataset_size,a.queries,a.partitions,a.bits_per_key,a.window,a.shift_interval,a.adaptation_interval)<=0: p.error('sizes and intervals must be positive')
     if not 0<=a.negative_ratio<=1:p.error('negative ratio must be in [0,1]')
     c=Config(a.dataset_size,a.queries,a.partitions,a.bits_per_key,a.distribution,a.zipf_alpha,a.hotspot_fraction,a.negative_ratio,a.shift_type,a.shift_interval,a.adaptation_interval,a.window,a.seed,a.output)
-    results,series=run(c);a.output.parent.mkdir(parents=True,exist_ok=True)
+    results, series = run(c)
     write_text_report(a.output, results, series)
-    csv_paths = ((a.output.with_suffix('.csv'), results),
-                 (a.output.with_name(a.output.stem+'_timeseries.csv'), series))
-    for path,rows in csv_paths:
-        with path.open('w',newline='',encoding='utf-8') as f:
-            w=csv.DictWriter(f,fieldnames=rows[0].keys());w.writeheader();w.writerows(rows)
-    print(f"Wrote report {a.output}, CSV data, and time series; false negatives: {[r['false_negatives'] for r in results]}")
+    print(f"Wrote report {a.output}; false negatives: {[r['false_negatives'] for r in results]}")
 if __name__=='__main__': main()

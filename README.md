@@ -6,8 +6,6 @@ A small, reproducible Python project that compares false-positive behavior under
 - **V1:** one filter per partition; memory is fixed and distributed according to the number of stored keys.
 - **V2:** one filter per partition; memory is periodically reallocated using observed request counts.
 
-The main question is: **When does workload-aware memory allocation reduce false positives enough to justify rebuilding the filters?** This project is an empirical benchmark, not a claim that the allocation idea is new.
-
 ## Run
 
 Requires Python 3.10 or later. The benchmark itself uses only the standard library.
@@ -22,46 +20,31 @@ python -m pip install -e .
 python -m bloom_filter_benchmark --dataset-size 100000 --queries 500000 --partitions 16 --bits-per-key 10 --distribution zipf --zipf-alpha 1.2 --negative-ratio 0.9 --shift-type abrupt --shift-interval 100000 --adaptation-interval 10000 --seed 42 --output results/run.txt
 ```
 
-From a source checkout, set the source directory on the module path first:
+The command writes a single text report to `results/run.txt`. It includes a summary for each version and the false-positive rate per request window.
 
-```bash
-# macOS/Linux
-PYTHONPATH=src python -m bloom_filter_benchmark --help
+### Command-line options
 
-# PowerShell
-$env:PYTHONPATH = "src"
-python -m bloom_filter_benchmark --help
-```
+The table shows the defaults used when you omit an option. The example above sets `--zipf-alpha 1.2` explicitly.
 
-The command writes a readable report to `results/run.txt`. It also writes `results/run.csv` and `results/run_timeseries.csv` as data files for spreadsheet analysis and plotting. The time-series output contains false-positive rate per request window. To draw the included plots, install the optional dependency and run:
+| Option | Default | What it controls |
+| --- | --- | --- |
+| `--dataset-size` | `100000` | Number of keys inserted before the benchmark starts. |
+| `--queries` | `500000` | Number of queries each version processes. |
+| `--partitions` | `16` | Number of partitions. V1 and V2 use one filter per partition. |
+| `--bits-per-key` | `10` | Shared memory budget per stored key, in bits. Each partition filter needs at least one byte, so `dataset-size × bits-per-key` must be at least `8 × partitions`. |
+| `--distribution` | `zipf` | How queries choose a partition. `uniform` gives all partitions equal probability, `zipf` gives earlier partitions more traffic, and `hotspot` concentrates traffic in a small group of partitions. |
+| `--zipf-alpha` | `1.0` | Controls the concentration of `zipf` traffic. Larger values favor the highest-ranked partitions more strongly. |
+| `--hotspot-fraction` | `0.125` | Fraction of partitions given higher query probability with `hotspot`. Use a value from `0` to `1`. The benchmark selects at least one hotspot partition. |
+| `--negative-ratio` | `0.9` | Target fraction of queries for keys absent from the dataset. Choose a value from `0` (all queries for present keys when every partition has keys) to `1` (all queries for absent keys). |
+| `--shift-type` | `abrupt` | How traffic moves between partitions. `none` keeps the starting distribution, `abrupt` and `periodic` apply the same stepwise rotation, and `gradual` blends the starting distribution with the rotated one within each interval after the first. |
+| `--shift-interval` | `100000` | Number of queries per traffic shift interval. With `uniform`, rotating the distribution leaves all partition probabilities equal. |
+| `--adaptation-interval` | `10000` | Number of queries between V2 memory reallocations and filter rebuilds. |
+| `--window` | `10000` | Number of queries per reporting window for the false-positive rate. The report also includes the last window if it is shorter. |
+| `--seed` | `42` | Random seed for generating the query sequence. Reuse it with the same settings to repeat that sequence. |
+| `--output` | `results/run.txt` | Path to the text report. |
 
-```bash
-python -m pip install -e ".[plots]"
-python scripts/plot_results.py results/run.csv --out results/plots
-```
+## Reading the report
 
-## Repository map
+V0, V1, and V2 receive the same query sequence. The false-positive rate is the fraction of queries for absent keys that the filter reports as possibly present.
 
-```text
-src/bloom_filter_benchmark/
-  benchmark.py       Bloom filter, memory allocators, workload generator, V0/V1/V2 runner, CLI
-scripts/
-  plot_results.py   Plots actual CSV results; does not create benchmark data
-docs/
-  WALKTHROUGH_TR.md Beginner-friendly Turkish explanation of the code and design choices
-```
-
-The earlier C++ draft and the first standalone V0 experiment are intentionally excluded from this repository. They are kept separately as local reference material; this GitHub project is the Python benchmark only.
-
-## Important measurement notes
-
-- A fixed random seed produces a repeatable query trace. V0, V1 and V2 receive the exact same trace in each run.
-- The evaluator uses known labels only to count false positives and false negatives. V2 sees partition request counts, not query labels.
-- V2 treats total request frequency as a proxy for negative-query frequency. This is reasonable for the synthetic generator because its positive/negative choice is independent of the selected partition, but the assumption must be revisited for real traces.
-- The primary research metric is empirical false-positive rate among negative queries. Python query latency is secondary and describes this Python implementation, not C++ production performance.
-- `filter_memory_bytes` measures packed filter bytes. It excludes Python object overhead, the original keys retained for rebuilding, the stored query trace, and peak memory while a rebuild constructs replacement filters.
-- No benchmark results are included. Results must come from actually running the program.
-
-See [the Turkish walkthrough](docs/WALKTHROUGH_TR.md) for the code flow, formulas, and implementation choices in beginner-friendly language.
-
-Open [the interactive V2 walkthrough](docs/V2_INTERACTIVE_TR.html) in a browser to step through the source code and inspect an example memory reallocation.
+Filter memory is the combined size of the packed bit arrays. The report lists query latency and V2 rebuild time separately.

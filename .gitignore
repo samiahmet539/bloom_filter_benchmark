@@ -7,3 +7,4 @@ dist/
 *.egg-info/
 results/
 *.csv
+/docs/WALKTHROUGH_TR.md
