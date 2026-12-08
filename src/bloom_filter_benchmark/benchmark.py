@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible Bloom filter allocation benchmark (Python 3 standard library)."""
 from __future__ import annotations
-import argparse, csv, hashlib, math, random, statistics, time
+import argparse, hashlib, math, random, time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,7 +28,6 @@ class BloomFilter:
 
     @staticmethod
     def _hashes(key: str) -> tuple[int, int]:
-        # Stable across runs/platforms; the benchmark does not rely on Python's salted hash().
         raw = hashlib.blake2b(key.encode("utf-8"), digest_size=16).digest()
         a = int.from_bytes(raw[:8], "little")
         b = int.from_bytes(raw[8:], "little") | 1
@@ -121,22 +120,15 @@ def distribution_weights(c, request_index: int) -> list[float]:
     if c.distribution == "uniform":
         w = [1.0] * p
     elif c.distribution == "zipf":
-        w = [1 / ((i + 1) ** c.zipf_alpha) for i in range(p)]
+        w = [1 / ((1 + min(i, p - i)) ** c.zipf_alpha) for i in range(p)]
     else:
         w = [0.01] * p
         h = max(1, round(p * c.hotspot_fraction))
         for i in range(h):
             w[i] = 1.0
-    phase = request_index // c.shift_interval if c.shift != "none" else 0
-    if phase:
-        rotated = [0.0] * p
-        for i, x in enumerate(w):
-            rotated[(i + phase) % p] = x
-        if c.shift == "gradual":
-            t = (request_index % c.shift_interval) / c.shift_interval
-            w = [(1-t)*x + t*y for x, y in zip(w, rotated)]
-        else:
-            w = rotated
+    if c.shift == "abrupt":
+        phase = request_index // c.shift_interval
+        w = [w[(i - phase) % p] for i in range(p)]
     s = sum(w)
     return [x/s for x in w]
 
@@ -153,7 +145,6 @@ def run(c: Config):
     rng = random.Random(c.seed)
     keys = [[f"p{p}:key:{i}" for i in range(p, c.n, c.partitions)] for p in range(c.partitions)]
     counts = [len(x) for x in keys]
-    # Pre-generate once so every implementation sees exactly the same ordered trace.
     trace = []
     for q in range(c.queries):
         p = rng.choices(range(c.partitions), weights=distribution_weights(c, q), k=1)[0]
@@ -189,7 +180,7 @@ def run(c: Config):
                 negatives += 1
                 if answer: fp += 1; wfp += 1
                 wneg += 1
-            observed[p] += 1  # Controller sees request volume, not membership label.
+            observed[p] += 1
             if index % c.window == 0 or index == len(trace):
                 series.append(dict(version=version, request_index=index, window_fpr=wfp/wneg if wneg else 0, false_positives=wfp, negative_queries=wneg))
                 wfp = wneg = 0
@@ -207,11 +198,16 @@ def run(c: Config):
                 rebuilds += 1
                 observed = [0] * c.partitions
         latencies.sort()
+        query_total_us = math.fsum(latencies)
+        total_us = query_total_us + rebuild_seconds * 1_000_000
         filt_bytes = one.memory_bytes if one else sum(x.memory_bytes for x in filters)
         results.append(dict(version=version, dataset_size=c.n, queries=c.queries, partitions=c.partitions,
-            bits_per_key=c.bits_per_key, distribution=c.distribution, shift=c.shift, negative_ratio=c.negative_ratio,
+            bits_per_key=c.bits_per_key, distribution=c.distribution, zipf_alpha=c.zipf_alpha,
+            hotspot_fraction=c.hotspot_fraction, negative_ratio=c.negative_ratio, shift=c.shift,
+            shift_interval=c.shift_interval, adaptation_interval=c.adaptation_interval, window=c.window,
             fpr=fp/negatives if negatives else 0, false_positives=fp, false_negatives=fn,
-            filter_memory_bytes=filt_bytes, avg_query_us=statistics.mean(latencies),
+            filter_memory_bytes=filt_bytes, avg_query_us=query_total_us / len(latencies),
+            total_ms=total_us / 1000, avg_total_us=total_us / len(latencies),
             p95_query_us=latencies[int(.95*(len(latencies)-1))], p99_query_us=latencies[int(.99*(len(latencies)-1))],
             rebuilds=rebuilds, rebuild_ms=rebuild_seconds*1000, seed=c.seed))
     return results, series
@@ -222,31 +218,45 @@ def write_text_report(path: Path, results: list[dict], series: list[dict]) -> No
     lines = [
         "BLOOM FILTER BENCHMARK RESULTS",
         "=" * 32,
-        "",
-        "SUMMARY",
-        "-------",
     ]
+    if results:
+        settings = results[0]
+        lines.extend([
+            "",
+            "COMMON SETTINGS",
+            "---------------",
+            f"Dataset size:          {settings['dataset_size']}",
+            f"Queries:               {settings['queries']}",
+            f"Partitions:            {settings['partitions']}",
+            f"Bits per key:          {settings['bits_per_key']}",
+            f"Distribution:          {settings['distribution']}",
+            f"Zipf alpha:            {settings['zipf_alpha']}",
+            f"Hotspot fraction:      {settings['hotspot_fraction']}",
+            f"Negative query ratio:  {settings['negative_ratio']}",
+            f"Shift:                 {settings['shift']}",
+            f"Shift interval:        {settings['shift_interval']} queries",
+            f"Adaptation interval:   {settings['adaptation_interval']} queries",
+            f"Window:                {settings['window']} queries",
+            f"Random seed:           {settings['seed']}",
+            f"Output:                {path}",
+            f"Filter memory:         {settings['filter_memory_bytes']} bytes",
+        ])
+
+    lines.extend(["", "SUMMARY", "-------"])
     for row in results:
         lines.extend([
             "",
             f"[{row['version']}]",
-            f"Dataset size:          {row['dataset_size']}",
-            f"Queries:               {row['queries']}",
-            f"Partitions:            {row['partitions']}",
-            f"Bits per key:           {row['bits_per_key']}",
-            f"Distribution:          {row['distribution']}",
-            f"Shift:                 {row['shift']}",
-            f"Negative query ratio:  {row['negative_ratio']:.4f}",
             f"False positive rate:   {row['fpr']:.8f}",
             f"False positives:       {row['false_positives']}",
             f"False negatives:       {row['false_negatives']}",
-            f"Filter memory:         {row['filter_memory_bytes']} bytes",
             f"Average query time:    {row['avg_query_us']:.4f} us",
             f"P95 query time:        {row['p95_query_us']:.4f} us",
             f"P99 query time:        {row['p99_query_us']:.4f} us",
             f"Rebuilds:              {row['rebuilds']}",
             f"Total rebuild time:    {row['rebuild_ms']:.4f} ms",
-            f"Random seed:           {row['seed']}",
+            f"Total time incl. rebuilds: {row['total_ms']:.4f} ms",
+            f"Avg/query incl. rebuilds:  {row['avg_total_us']:.4f} us",
         ])
 
     lines.extend(["", "TIME SERIES", "-----------"])
@@ -275,19 +285,14 @@ def main():
     p.add_argument('--partitions',type=int,default=16);p.add_argument('--bits-per-key',type=int,default=10)
     p.add_argument('--distribution',choices=['uniform','zipf','hotspot'],default='zipf');p.add_argument('--zipf-alpha',type=float,default=1.0)
     p.add_argument('--hotspot-fraction',type=float,default=.125);p.add_argument('--negative-ratio',type=float,default=.9)
-    p.add_argument('--shift-type',choices=['none','abrupt','gradual','periodic'],default='abrupt')
+    p.add_argument('--shift-type',choices=['none','abrupt'],default='abrupt')
     p.add_argument('--shift-interval',type=int,default=100000);p.add_argument('--adaptation-interval',type=int,default=10000)
     p.add_argument('--window',type=int,default=10000);p.add_argument('--seed',type=int,default=42);p.add_argument('--output',type=Path,default=Path('results/run.txt'))
     a=p.parse_args()
     if min(a.dataset_size,a.queries,a.partitions,a.bits_per_key,a.window,a.shift_interval,a.adaptation_interval)<=0: p.error('sizes and intervals must be positive')
     if not 0<=a.negative_ratio<=1:p.error('negative ratio must be in [0,1]')
     c=Config(a.dataset_size,a.queries,a.partitions,a.bits_per_key,a.distribution,a.zipf_alpha,a.hotspot_fraction,a.negative_ratio,a.shift_type,a.shift_interval,a.adaptation_interval,a.window,a.seed,a.output)
-    results,series=run(c);a.output.parent.mkdir(parents=True,exist_ok=True)
+    results, series = run(c)
     write_text_report(a.output, results, series)
-    csv_paths = ((a.output.with_suffix('.csv'), results),
-                 (a.output.with_name(a.output.stem+'_timeseries.csv'), series))
-    for path,rows in csv_paths:
-        with path.open('w',newline='',encoding='utf-8') as f:
-            w=csv.DictWriter(f,fieldnames=rows[0].keys());w.writeheader();w.writerows(rows)
-    print(f"Wrote report {a.output}, CSV data, and time series; false negatives: {[r['false_negatives'] for r in results]}")
+    print(f"Wrote report {a.output}; false negatives: {[r['false_negatives'] for r in results]}")
 if __name__=='__main__': main()
