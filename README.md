@@ -32,11 +32,11 @@ The table shows the defaults used when you omit an option. The example above set
 | `--queries` | `500000` | Number of queries each version processes. |
 | `--partitions` | `16` | Number of partitions. V1 and V2 use one filter per partition. |
 | `--bits-per-key` | `10` | Shared memory budget per stored key, in bits. Each partition filter needs at least one byte, so `dataset-size × bits-per-key` must be at least `8 × partitions`. |
-| `--distribution` | `zipf` | How queries choose a partition. `uniform` gives all partitions equal probability, `zipf` gives earlier partitions more traffic, and `hotspot` concentrates traffic in a small group of partitions. |
-| `--zipf-alpha` | `1.0` | Controls the concentration of `zipf` traffic. Larger values favor the highest-ranked partitions more strongly. |
+| `--distribution` | `zipf` | How queries choose a partition. `uniform` gives all partitions equal probability, `zipf` uses symmetric weights around the busiest partition, and `hotspot` concentrates traffic in a small group of partitions. |
+| `--zipf-alpha` | `1.0` | Controls the concentration of `zipf` traffic. At circular distance `d` from the center, the weight is `1 / (1 + d)^alpha` before normalization. Larger positive values concentrate more traffic near the center. |
 | `--hotspot-fraction` | `0.125` | Fraction of partitions given higher query probability with `hotspot`. Use a value from `0` to `1`. The benchmark selects at least one hotspot partition. |
 | `--negative-ratio` | `0.9` | Target fraction of queries for keys absent from the dataset. Choose a value from `0` (all queries for present keys when every partition has keys) to `1` (all queries for absent keys). |
-| `--shift-type` | `abrupt` | How traffic moves between partitions. `none` keeps the starting distribution, `abrupt` applies a stepwise rotation, and `gradual` blends the starting distribution with the rotated one within each interval after the first. |
+| `--shift-type` | `abrupt` | How traffic moves between partitions. `none` keeps the starting distribution. `abrupt` rotates the distribution by one partition at the start of each new shift interval. |
 | `--shift-interval` | `100000` | Number of queries per traffic shift interval. With `uniform`, rotating the distribution leaves all partition probabilities equal. |
 | `--adaptation-interval` | `10000` | Number of queries between V2 memory reallocations and filter rebuilds. |
 | `--window` | `10000` | Number of queries per reporting window for the false-positive rate. The report also includes the last window if it is shorter. |

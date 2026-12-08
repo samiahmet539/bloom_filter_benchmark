@@ -120,22 +120,15 @@ def distribution_weights(c, request_index: int) -> list[float]:
     if c.distribution == "uniform":
         w = [1.0] * p
     elif c.distribution == "zipf":
-        w = [1 / ((i + 1) ** c.zipf_alpha) for i in range(p)]
+        w = [1 / ((1 + min(i, p - i)) ** c.zipf_alpha) for i in range(p)]
     else:
         w = [0.01] * p
         h = max(1, round(p * c.hotspot_fraction))
         for i in range(h):
             w[i] = 1.0
-    phase = request_index // c.shift_interval if c.shift != "none" else 0
-    if phase:
-        rotated = [0.0] * p
-        for i, x in enumerate(w):
-            rotated[(i + phase) % p] = x
-        if c.shift == "gradual":
-            t = (request_index % c.shift_interval) / c.shift_interval
-            w = [(1-t)*x + t*y for x, y in zip(w, rotated)]
-        else:
-            w = rotated
+    if c.shift == "abrupt":
+        phase = request_index // c.shift_interval
+        w = [w[(i - phase) % p] for i in range(p)]
     s = sum(w)
     return [x/s for x in w]
 
@@ -292,7 +285,7 @@ def main():
     p.add_argument('--partitions',type=int,default=16);p.add_argument('--bits-per-key',type=int,default=10)
     p.add_argument('--distribution',choices=['uniform','zipf','hotspot'],default='zipf');p.add_argument('--zipf-alpha',type=float,default=1.0)
     p.add_argument('--hotspot-fraction',type=float,default=.125);p.add_argument('--negative-ratio',type=float,default=.9)
-    p.add_argument('--shift-type',choices=['none','abrupt','gradual'],default='abrupt')
+    p.add_argument('--shift-type',choices=['none','abrupt'],default='abrupt')
     p.add_argument('--shift-interval',type=int,default=100000);p.add_argument('--adaptation-interval',type=int,default=10000)
     p.add_argument('--window',type=int,default=10000);p.add_argument('--seed',type=int,default=42);p.add_argument('--output',type=Path,default=Path('results/run.txt'))
     a=p.parse_args()
